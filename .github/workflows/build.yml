@@ -1,183 +1,101 @@
 name: Build Relaxin TIPA
 
-
 on:
-
   push:
     branches:
       - main
-
   workflow_dispatch:
 
-
+permissions:
+  contents: write
 
 jobs:
-
   build:
-
-    runs-on: macos-14
-
+    # objectVersion 77 的工程需要 Xcode 16+，macos-14 上默认的 Xcode 15 会直接
+    # 报 "xcodebuild: error: Unable to read project 'Relaxin.xcodeproj'."
+    runs-on: macos-15
+    timeout-minutes: 120
 
     steps:
-
-
-    # -----------------------------
-    # Checkout
-    # -----------------------------
-
-    - name: Checkout source
-
-      uses: actions/checkout@v4
-
-      with:
-
-        submodules: recursive
-        fetch-depth: 0
-
-
-
-    # -----------------------------
-    # Dependencies
-    # -----------------------------
-
-    - name: Install dependencies
-
-      run: |
-
-        echo "===== Installing dependencies ====="
-
-
-        brew install \
-          ldid \
-          ripgrep \
-          jq \
-          yq
-
-
-
-        echo "===== Versions ====="
-
-
-        clang --version
-
-        rg --version
-
-        jq --version
-
-        yq --version
-
-        ldid -h
-
-
-
-    # -----------------------------
-    # Prepare
-    # -----------------------------
-
-    - name: Prepare scripts
-
-      run: |
-
-        echo "===== Preparing scripts ====="
-
-
-        find . \
-        -name "*.sh" \
-        -exec chmod +x {} \;
-
-
-
-    # -----------------------------
-    # Check Relaxin tree
-    # -----------------------------
-
-    - name: Check project
-
-      run: |
-
-        echo "===== Project ====="
-
-
-        ls -la
-
-
-        echo "===== Makefiles ====="
-
-
-        find . \
-        -name Makefile \
-        -maxdepth 3
-
-
-
-        echo "===== Xcode projects ====="
-
-
-        find . \
-        -name "*.xcodeproj"
-
-
-
-    # -----------------------------
-    # Build
-    # -----------------------------
-
-    - name: Build Relaxin
-
-      env:
-
-        MIN_IOS_VERSION: "15.0"
-
-
-      run: |
-
-        echo "===== Building Relaxin ====="
-
-
-        make tipa
-
-
-
-    # -----------------------------
-    # Output
-    # -----------------------------
-
-    - name: Find TIPA
-
-      run: |
-
-        echo "===== Searching output ====="
-
-
-        find . \
-        -type f \
-        \( \
-          -name "*.tipa" \
-          -o \
-          -name "*.ipa" \
-        \)
-
-
-
-    # -----------------------------
-    # Upload
-    # -----------------------------
-
-    - name: Upload artifact
-
-      uses: actions/upload-artifact@v4
-
-
-      with:
-
-        name: Relaxin-TIPA
-
-
-        path: |
-
-          **/*.tipa
-
-          **/*.ipa
-
-
-        if-no-files-found: error
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Select newest Xcode
+        run: |
+          set -euo pipefail
+          ls -d /Applications/Xcode*.app || true
+          NEWEST_XCODE="$(ls -d /Applications/Xcode*.app | sort -V | tail -n 1)"
+          echo "Using ${NEWEST_XCODE}"
+          sudo xcode-select -s "${NEWEST_XCODE}/Contents/Developer"
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Install dependencies
+        run: |
+          set -euo pipefail
+          brew install ldid zstd gnu-tar dpkg ripgrep jq yq
+          echo "===== Versions ====="
+          clang --version
+          rg --version
+          jq --version
+          yq --version
+          ldid -h | head -n 2
+          gtar --version | head -n 1
+          dpkg-deb --version | head -n 1
+          command -v trustcache || echo "warning: trustcache not found in PATH"
+
+      - name: Prepare scripts
+        run: |
+          set -euo pipefail
+          find . -name "*.sh" -exec chmod +x {} \;
+
+      - name: Build Relaxin
+        env:
+          MIN_IOS_VERSION: "15.0"
+        run: |
+          set -o pipefail
+          make tipa 2>&1 | tee build.log
+
+      - name: Find TIPA
+        if: always()
+        run: |
+          set -euo pipefail
+          find . -type f \( -name "*.tipa" -o -name "*.ipa" \) -print
+
+      - name: Upload TIPA
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Relaxin-TIPA
+          path: |
+            build/Artifacts/*.tipa
+            build/Artifacts/*.ipa
+          if-no-files-found: warn
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
+          if-no-files-found: warn
+
+      # 把产物挂到一个固定的 tag 上：Release 资源是公开直链，iPhone 上 Safari 直接下载，
+      # 再交给 TrollStore 安装。
+      - name: Publish TIPA release
+        if: success() && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: tipa-latest
+          name: Relaxin TIPA (自动构建)
+          body: |
+            由 GitHub Actions 自动构建，无沙盒 ad-hoc 签名 TIPA。
+            仅供 iOS 16.5.1–17.3.1 RootHide 机型使用，请用 TrollStore 安装。
+            构建来源：${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          files: |
+            build/Artifacts/*.tipa
+            build/Artifacts/*.ipa
+          prerelease: true
+          fail_on_unmatched_files: false
