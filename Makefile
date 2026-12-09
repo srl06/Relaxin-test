@@ -42,6 +42,13 @@ BOOTSTRAP_PREPARATION_SCRIPT := $(ROOT_DIR)/DevKit/Helpers/prepare-bootstrap.sh
 BOOTSTRAP_UICACHE_POLICY := $(ROOT_DIR)/DevKit/Bootstrap/UICache.entitlements
 ADHOC_SIGNATURE_VERIFIER_SOURCE := $(ROOT_DIR)/DevKit/Bootstrap/VerifyAdHocSignature.c
 ADHOC_SIGNATURE_VERIFIER := $(ROOT_DIR)/build/Tools/VerifyAdHocSignature
+# The vendored BaseBin Makefile shells out to `trustcache` to build basebin.tc,
+# and DevKit/Helpers/build-basebin-resources.sh requires it in PATH. macOS does
+# not ship that utility, so stage a local copy and put it on PATH for the
+# xcodebuild run script phases.
+TRUSTCACHE_BUILD_SCRIPT := $(ROOT_DIR)/DevKit/Helpers/build-trustcache.sh
+TRUSTCACHE_TOOL := $(ROOT_DIR)/build/Tools/trustcache
+export PATH := $(dir $(TRUSTCACHE_TOOL)):$(PATH)
 BASEBIN_RESOURCE_DIRECTORY := $(ROOT_DIR)/build/BaseBinResources
 
 # run-xcodebuild.sh wraps xcodebuild, captures the full log, replays it through
@@ -185,7 +192,10 @@ $(BOOTSTRAP_RESOURCE): \
 bootstrap-resources: _check-bootstrap-tools
 	@$(MAKE) -C "$(ROOT_DIR)" --no-print-directory "$(BOOTSTRAP_RESOURCE)"
 
-build-ios: _check-xcode-tools
+$(TRUSTCACHE_TOOL): $(TRUSTCACHE_BUILD_SCRIPT) $(ROOT_DIR)/Makefile
+	@"$(TRUSTCACHE_BUILD_SCRIPT)" "$@"
+
+build-ios: _check-xcode-tools $(TRUSTCACHE_TOOL)
 	source "$(DEV_ENV)" && \
 	    relaxin_prepare_build_environment "$(DERIVED_DATA)" && \
 	    XCBUILD_LABEL=build-ios $(XCODEBUILD) \
@@ -232,4 +242,5 @@ format-lint: _check-format-tools
 
 clean:
 	rm -rf "$(DERIVED_DATA)"
+	rm -f "$(TRUSTCACHE_TOOL)"
 	rm -rf "$(ROOT_DIR)/build/BaseBinWork" "$(ROOT_DIR)/build/BaseBinCaches" "$(BASEBIN_RESOURCE_DIRECTORY)"
