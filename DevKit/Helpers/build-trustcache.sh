@@ -63,4 +63,6 @@ make -C "$WORK_DIRECTORY/trustcache-src" -j"$JOBS" \
     LDFLAGS="-L$LIBMD_PREFIX/lib"
 
 install -m 755 "$WORK_DIRECTORY/trustcache-src/trustcache" "$OUTPUT_PATH"
-"$OUTPUT_PATH" -v
+# `-v` needs -DVERSION, which the upstream Makefile only sets when CPPFLAGS is
+# not overridden on the command line; just print the usage banner instead.
+"$OUTPUT_PATH" 2>&1 | head -n 3 || true
